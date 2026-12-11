@@ -7,7 +7,9 @@ $ErrorActionPreference = 'Stop'
 $ProjectRoot = [System.IO.Path]::GetFullPath($ProjectRoot)
 $payloadDirectory = Join-Path $ProjectRoot 'tools\backend-installer'
 $payloadNames = @(
-    'payload-01.txt',
+    'payload-01-a.txt',
+    'payload-01-b.txt',
+    'payload-01-c.txt',
     'payload-02.txt',
     'payload-03.txt',
     'payload-04.txt',
