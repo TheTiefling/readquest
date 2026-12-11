@@ -1,0 +1,322 @@
+    public record SeedReading(Long id, Long bookId, String status, Integer yearRead,
+                              BigDecimal grade, String recommendedBy, String priority, String notes) {}
+}
+'@
+
+# 6. Entidades JPA.
+Write-Utf8File 'src\main\java\com\readquest\entities\Country.java' @'
+package com.readquest.entities;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Entity
+@Table(name = "countries")
+@Getter @Setter @NoArgsConstructor
+public class Country {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    @Column(nullable = false)
+    private String name;
+}
+'@
+
+Write-Utf8File 'src\main\java\com\readquest\entities\Theme.java' @'
+package com.readquest.entities;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Entity
+@Table(name = "themes", uniqueConstraints = @UniqueConstraint(name = "uk_theme_normalized_name", columnNames = "normalized_name"))
+@Getter @Setter @NoArgsConstructor
+public class Theme {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    @Column(nullable = false)
+    private String name;
+    @Column(name = "normalized_name", nullable = false)
+    private String normalizedName;
+}
+'@
+
+Write-Utf8File 'src\main\java\com\readquest\entities\Author.java' @'
+package com.readquest.entities;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import java.time.LocalDate;
+
+@Entity
+@Table(name = "authors", uniqueConstraints = @UniqueConstraint(name = "uk_author_normalized_name", columnNames = "normalized_name"))
+@Getter @Setter @NoArgsConstructor
+public class Author {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    @Column(nullable = false)
+    private String name;
+    @Column(name = "normalized_name", nullable = false)
+    private String normalizedName;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "country_id")
+    private Country country;
+    private LocalDate birthDate;
+    private LocalDate deathDate;
+}
+'@
+
+Write-Utf8File 'src\main\java\com\readquest\entities\Book.java' @'
+package com.readquest.entities;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import java.util.HashSet;
+import java.util.Set;
+
+@Entity
+@Table(name = "books")
+@Getter @Setter @NoArgsConstructor
+public class Book {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    @Column(nullable = false)
+    private String title;
+    private Integer publicationYear;
+    private String form;
+    private String mode;
+    private String content;
+
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(name = "book_authors", joinColumns = @JoinColumn(name = "book_id"),
+               inverseJoinColumns = @JoinColumn(name = "author_id"))
+    private Set<Author> authors = new HashSet<>();
+
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(name = "book_themes", joinColumns = @JoinColumn(name = "book_id"),
+               inverseJoinColumns = @JoinColumn(name = "theme_id"))
+    private Set<Theme> themes = new HashSet<>();
+}
+'@
+
+Write-Utf8File 'src\main\java\com\readquest\entities\Reading.java' @'
+package com.readquest.entities;
+
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import java.math.BigDecimal;
+
+@Entity
+@Table(name = "readings")
+@Getter @Setter @NoArgsConstructor
+public class Reading {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "book_id", nullable = false)
+    private Book book;
+    @Column(nullable = false)
+    private String status;
+    private Integer yearRead;
+    @Column(precision = 4, scale = 2)
+    private BigDecimal grade;
+    @Lob
+    private String recommendedBy;
+    private String priority;
+    @Lob
+    private String notes;
+}
+'@
+
+# 7. Repositories Spring Data JPA.
+Write-Utf8File 'src\main\java\com\readquest\repositories\CountryRepository.java' @'
+package com.readquest.repositories;
+
+import com.readquest.entities.Country;
+import org.springframework.data.jpa.repository.JpaRepository;
+public interface CountryRepository extends JpaRepository<Country, Long> {}
+'@
+Write-Utf8File 'src\main\java\com\readquest\repositories\ThemeRepository.java' @'
+package com.readquest.repositories;
+
+import com.readquest.entities.Theme;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.Optional;
+public interface ThemeRepository extends JpaRepository<Theme, Long> {
+    boolean existsByNormalizedName(String normalizedName);
+    Optional<Theme> findByNormalizedName(String normalizedName);
+}
+'@
+Write-Utf8File 'src\main\java\com\readquest\repositories\AuthorRepository.java' @'
+package com.readquest.repositories;
+
+import com.readquest.entities.Author;
+import org.springframework.data.jpa.repository.JpaRepository;
+public interface AuthorRepository extends JpaRepository<Author, Long> {
+    boolean existsByNormalizedName(String normalizedName);
+    boolean existsByNormalizedNameAndIdNot(String normalizedName, Long id);
+}
+'@
+Write-Utf8File 'src\main\java\com\readquest\repositories\BookRepository.java' @'
+package com.readquest.repositories;
+
+import com.readquest.entities.Book;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+public interface BookRepository extends JpaRepository<Book, Long> {
+    List<Book> findAllByAuthors_Id(Long authorId);
+}
+'@
+Write-Utf8File 'src\main\java\com\readquest\repositories\ReadingRepository.java' @'
+package com.readquest.repositories;
+
+import com.readquest.entities.Reading;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import java.util.List;
+
+public interface ReadingRepository extends JpaRepository<Reading, Long> {
+    List<Reading> findAllByBook_IdOrderByIdAsc(Long bookId);
+    long countByBook_Id(Long bookId);
+    @Modifying
+    @Query("delete from Reading r where r.book.id = :bookId")
+    int deleteAllForBook(@Param("bookId") Long bookId);
+}
+'@
+
+# 8. Exceções e resposta uniforme.
+Write-Utf8File 'src\main\java\com\readquest\exceptions\ApiException.java' @'
+package com.readquest.exceptions;
+
+import org.springframework.http.HttpStatus;
+import java.util.List;
+import java.util.Map;
+
+public class ApiException extends RuntimeException {
+    private final HttpStatus status;
+    private final Map<String, String> errors;
+    private final List<String> linkedBooks;
+
+    public ApiException(HttpStatus status, String message, Map<String, String> errors, List<String> linkedBooks) {
+        super(message);
+        this.status = status;
+        this.errors = errors == null ? Map.of() : errors;
+        this.linkedBooks = linkedBooks == null ? List.of() : linkedBooks;
+    }
+    public HttpStatus getStatus() { return status; }
+    public Map<String, String> getErrors() { return errors; }
+    public List<String> getLinkedBooks() { return linkedBooks; }
+    public static ApiException notFound(String type, Long id) {
+        return new ApiException(HttpStatus.NOT_FOUND, type + " not found: " + id, Map.of(), List.of());
+    }
+    public static ApiException conflict(String message) {
+        return new ApiException(HttpStatus.CONFLICT, message, Map.of(), List.of());
+    }
+    public static ApiException field(String field, String message) {
+        return new ApiException(HttpStatus.BAD_REQUEST, "Validation failed", Map.of(field, message), List.of());
+    }
+}
+'@
+
+Write-Utf8File 'src\main\java\com\readquest\exceptions\ApiExceptionHandler.java' @'
+package com.readquest.exceptions;
+
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+@RestControllerAdvice
+public class ApiExceptionHandler {
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<Map<String, Object>> handleApi(ApiException ex) {
+        return response(ex.getStatus(), ex.getMessage(), ex.getErrors(), ex.getLinkedBooks());
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Map<String, Object>> handleValidation(MethodArgumentNotValidException ex) {
+        Map<String, String> errors = new LinkedHashMap<>();
+        ex.getBindingResult().getFieldErrors().forEach(error ->
+            errors.putIfAbsent(error.getField(), error.getDefaultMessage()));
+        return response(HttpStatus.BAD_REQUEST, "Validation failed", errors, List.of());
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, Object>> handleJson(HttpMessageNotReadableException ex) {
+        return response(HttpStatus.BAD_REQUEST, "Validation failed",
+            Map.of("request", "Malformed JSON or incompatible field value."), List.of());
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, Object>> handleConflict(DataIntegrityViolationException ex) {
+        return response(HttpStatus.CONFLICT, "A record with conflicting or duplicate data already exists.", Map.of(), List.of());
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<Map<String, Object>> handleUnexpected(Exception ex) {
+        return response(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected server error occurred.", Map.of(), List.of());
+    }
+
+    private ResponseEntity<Map<String, Object>> response(HttpStatus status, String message,
+                                                           Map<String, String> errors, List<String> linkedBooks) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", status.value());
+        body.put("message", message);
+        if (status == HttpStatus.BAD_REQUEST) {
+            List<Map<String, String>> list = errors.entrySet().stream()
+                .map(entry -> Map.of("field", entry.getKey(), "message", entry.getValue())).toList();
+            body.put("errors", list);
+        }
+        if (!linkedBooks.isEmpty()) body.put("linkedBooks", linkedBooks);
+        return ResponseEntity.status(status).body(body);
+    }
+}
+'@
+
+# 9. Services: regras de domínio e transações ficam no servidor.
+Write-Utf8File 'src\main\java\com\readquest\services\AuthorService.java' @'
+package com.readquest.services;
+
+import com.readquest.dto.ApiDtos.AuthorDto;
+import com.readquest.dto.ApiDtos.AuthorInput;
+import com.readquest.entities.*;
+import com.readquest.repositories.*;
+import com.readquest.exceptions.ApiException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Locale;
+
+@Service
+public class AuthorService {
+    private final AuthorRepository authors;
+    private final CountryRepository countries;
+    private final BookRepository books;
+
+    public AuthorService(AuthorRepository authors, CountryRepository countries, BookRepository books) {
+        this.authors = authors; this.countries = countries; this.books = books;
+    }
+    @Transactional(readOnly = true)
+    public List<AuthorDto> findAll() {
+        return authors.findAll().stream().sorted((a,b) -> a.getName().compareToIgnoreCase(b.getName())).map(this::dto).toList();
+    }
+    @Transactional(readOnly = true)
+    public AuthorDto findById(Long id) { return dto(require(id)); }
