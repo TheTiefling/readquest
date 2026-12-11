@@ -1,0 +1,11 @@
+/target/
+/data/*
+!/data/
+!/data/seed.json
+*.mv.db
+*.trace.db
+.idea/
+*.iml
+.env
+.env.*
+!.env.example

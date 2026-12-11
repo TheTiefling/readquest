@@ -266,7 +266,11 @@ async function handleSubmit(event) {
     else if (kind === 'reading') await handleReadingForm(form);
   } catch (error) {
     console.error(error);
-    showToast(error.message || T.messages.saveFailed, 'error');
+    if (error.fieldErrors && Object.keys(error.fieldErrors).length) {
+      showFormErrors(form, error.fieldErrors);
+    } else {
+      showToast(error.message || T.messages.saveFailed, 'error');
+    }
   }
 }
 

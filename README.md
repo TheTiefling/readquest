@@ -105,3 +105,35 @@ The student/team must review and understand the submitted code and update this s
 ## Delivery 2 preparation
 
 Data access is isolated in `assets/js/store.js`. The UI calls asynchronous store functions and uses the same entity shapes as `seed.json`, allowing the store module to be replaced with API requests without rewriting the page rendering and form flow. Copy the frontend folder into Spring Boot's `src/main/resources/static` for Delivery 2, as described in the assignment.
+
+---
+
+## ReadQuest Delivery 2 - Backend
+
+The backend uses Java 21, Spring Boot 4.2.0, Spring MVC, Spring Data JPA, Bean Validation, Lombok and H2 file storage.
+
+### Run
+
+From the repository root in PowerShell:
+
+```powershell
+.\mvnw.cmd spring-boot:run
+```
+
+Open `http://localhost:8080`. The backend serves the existing vanilla HTML/CSS/JavaScript frontend from `src/main/resources/static` and exposes the REST API under `/api`.
+
+### Verification
+
+```powershell
+.\mvnw.cmd clean verify
+```
+
+The test suite checks all five seed collections, the HTTP GET endpoints, case-insensitive duplicate protection, reading-year validation and book deletion with its readings.
+
+### Database and seed
+
+H2 persists data in `./data/readingtracker`. H2 database files under `/data/` are ignored by Git, while the original `data/seed.json` remains tracked and is copied to the application resources and imported only when all database tables are empty. `POST /api/reset` restores the seed.
+
+### Backup
+
+The installer saves the previous Java `src` tree and all adapted files outside the repository under `../ReadQuest_Backups/` before replacing anything.

@@ -1,115 +1,90 @@
-import { T } from './strings.js';
+const API = '/api';
 
-const STORAGE_KEY = 'readquest.data.v1';
-const SEED_URL = new URL('../../data/seed.json', import.meta.url);
-
-// Mantém o acesso ao armazenamento concentrado aqui para facilitar a troca por uma API no Delivery 2.
-function readLocal() {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) throw new Error(T.storage.notInitialized);
-  return JSON.parse(raw);
-}
-function writeLocal(data) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-}
-function clone(value) {
-  return JSON.parse(JSON.stringify(value));
-}
-function idFor(items) {
-  return items.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
-}
-
-// Na primeira abertura, importa o arquivo do professor. Nas próximas, usa o que já está salvo.
-export async function ensureSeeded() {
-  if (localStorage.getItem(STORAGE_KEY)) return readLocal();
-  const response = await fetch(SEED_URL);
-  if (!response.ok) throw new Error(T.storage.seedRequestFailed.replace('{status}', response.status));
-  const seed = await response.json();
-  const required = ['countries', 'authors', 'themes', 'books', 'readings'];
-  if (!required.every(key => Array.isArray(seed[key]))) throw new Error(T.storage.invalidSeed);
-  writeLocal(seed);
-  return clone(seed);
-}
-
-export async function getAll() { return clone(readLocal()); }
-export async function getAuthors() { return clone(readLocal().authors); }
-export async function getBooks() { return clone(readLocal().books); }
-export async function getReadings() { return clone(readLocal().readings); }
-export async function getThemes() { return clone(readLocal().themes); }
-export async function getCountries() { return clone(readLocal().countries); }
-
-export async function saveAuthor(author) {
-  const data = readLocal();
-  const record = { ...author, id: author.id ? Number(author.id) : idFor(data.authors) };
-  const index = data.authors.findIndex(item => Number(item.id) === record.id);
-  if (index >= 0) data.authors[index] = record; else data.authors.push(record);
-  writeLocal(data);
-  return clone(record);
-}
-
-// Um autor só pode ser removido quando nenhum livro ainda o referencia.
-export async function deleteAuthor(id) {
-  const data = readLocal();
-  const linkedBooks = data.books.filter(book => (book.authorIds || []).some(authorId => Number(authorId) === Number(id)));
-  if (linkedBooks.length) {
-    const titles = linkedBooks.map(book => book.title);
-    const error = new Error(T.storage.authorLinked.replace('{count}', titles.length).replace('{titles}', titles.join(', ')));
-    error.status = 409;
-    error.errors = [];
-    error.linkedBooks = titles;
+async function request(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  let response;
+  try {
+    response = await fetch(API + path, { ...options, headers, credentials: 'same-origin' });
+  } catch (cause) {
+    const error = new Error('Could not connect to the ReadQuest server. Start it with .\\mvnw.cmd spring-boot:run.');
+    error.cause = cause;
     throw error;
   }
-  data.authors = data.authors.filter(author => Number(author.id) !== Number(id));
-  writeLocal(data);
+
+  let payload = null;
+  if (response.status !== 204) {
+    const text = await response.text();
+    if (text) {
+      try { payload = JSON.parse(text); }
+      catch { payload = { message: text }; }
+    }
+  }
+
+  if (!response.ok) {
+    const error = new Error(payload?.message || ('Request failed (' + response.status + ').'));
+    error.status = response.status;
+    error.errors = payload?.errors || [];
+    error.fieldErrors = Object.fromEntries(error.errors.map(item => [item.field, item.message]));
+    error.linkedBooks = payload?.linkedBooks || [];
+    throw error;
+  }
+  return payload;
 }
 
+async function get(path) { return request(path, { method: 'GET' }); }
+async function save(path, value, updating) {
+  return request(path, { method: updating ? 'PUT' : 'POST', body: JSON.stringify(value) });
+}
+
+export async function ensureSeeded() { return getAll(); }
+export async function getAll() {
+  const [countries, authors, themes, books, readings] = await Promise.all([
+    get('/countries'), get('/authors'), get('/themes'), get('/books'), get('/readings')
+  ]);
+  return { countries, authors, themes, books, readings };
+}
+export async function getAuthors() { return get('/authors'); }
+export async function getBooks() { return get('/books'); }
+export async function getReadings() { return get('/readings'); }
+export async function getThemes() { return get('/themes'); }
+export async function getCountries() { return get('/countries'); }
+
+export async function saveAuthor(author) {
+  const updating = Boolean(author.id);
+  return save(updating ? ('/authors/' + author.id) : '/authors', author, updating);
+}
+export async function deleteAuthor(id) {
+  return request('/authors/' + id, { method: 'DELETE' });
+}
 export async function saveBook(book) {
-  const data = readLocal();
-  const record = { ...book, id: book.id ? Number(book.id) : idFor(data.books) };
-  const index = data.books.findIndex(item => Number(item.id) === record.id);
-  if (index >= 0) data.books[index] = record; else data.books.push(record);
-  writeLocal(data);
-  return clone(record);
+  const updating = Boolean(book.id);
+  return save(updating ? ('/books/' + book.id) : '/books', book, updating);
 }
-
 export async function deleteBook(id) {
-  const data = readLocal();
-  const count = data.readings.filter(reading => Number(reading.bookId) === Number(id)).length;
-  data.books = data.books.filter(book => Number(book.id) !== Number(id));
-  data.readings = data.readings.filter(reading => Number(reading.bookId) !== Number(id));
-  writeLocal(data);
-  return count;
+  const result = await request('/books/' + id, { method: 'DELETE' });
+  return Number(result?.deletedReadings || 0);
 }
-
 export async function saveReading(reading) {
-  const data = readLocal();
-  const record = { ...reading, id: reading.id ? Number(reading.id) : idFor(data.readings) };
-  const index = data.readings.findIndex(item => Number(item.id) === record.id);
-  if (index >= 0) data.readings[index] = record; else data.readings.push(record);
-  writeLocal(data);
-  return clone(record);
+  if (!reading.bookId) throw new Error('Choose a book before saving the reading.');
+  const updating = Boolean(reading.id);
+  return save(updating ? ('/readings/' + reading.id) : ('/books/' + reading.bookId + '/readings'), reading, updating);
 }
-
 export async function deleteReading(id) {
-  const data = readLocal();
-  data.readings = data.readings.filter(reading => Number(reading.id) !== Number(id));
-  writeLocal(data);
+  return request('/readings/' + id, { method: 'DELETE' });
 }
-
 export async function createTheme(name) {
-  const data = readLocal();
-  const cleanName = String(name || '').trim();
-  const existing = data.themes.find(theme => theme.name.toLocaleLowerCase('en-US') === cleanName.toLocaleLowerCase('en-US'));
-  if (existing) return clone(existing);
-  const record = { id: idFor(data.themes), name: cleanName };
-  data.themes.push(record);
-  writeLocal(data);
-  return clone(record);
+  try {
+    return await request('/themes', { method: 'POST', body: JSON.stringify({ name }) });
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    const normalized = String(name).trim().toLocaleLowerCase('en-US');
+    const existing = (await getThemes()).find(theme => theme.name.trim().toLocaleLowerCase('en-US') === normalized);
+    if (existing) return existing;
+    throw error;
+  }
 }
-
-// Remove os dados locais e executa novamente a importação do seed original.
 export async function resetData() {
-  localStorage.removeItem(STORAGE_KEY);
-  return ensureSeeded();
+  await request('/reset', { method: 'POST' });
+  return getAll();
 }
-
