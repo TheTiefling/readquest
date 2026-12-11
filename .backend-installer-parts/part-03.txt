@@ -1,0 +1,218 @@
+    @Transactional
+    public AuthorDto create(AuthorInput input) { return save(new Author(), input); }
+    @Transactional
+    public AuthorDto update(Long id, AuthorInput input) { return save(require(id), input); }
+    private AuthorDto save(Author author, AuthorInput input) {
+        String name = input.name() == null ? "" : input.name().trim();
+        if (name.isEmpty()) throw ApiException.field("name", "Author name is required.");
+        String normalized = normalize(name);
+        boolean duplicate = author.getId() == null ? authors.existsByNormalizedName(normalized)
+            : authors.existsByNormalizedNameAndIdNot(normalized, author.getId());
+        if (duplicate) throw ApiException.conflict("An author with this name already exists.");
+        if (input.birthDate() != null && input.birthDate().isAfter(LocalDate.now()))
+            throw ApiException.field("birthDate", "Birth date cannot be in the future.");
+        if (input.birthDate() != null && input.deathDate() != null && !input.deathDate().isAfter(input.birthDate()))
+            throw ApiException.field("deathDate", "Death date must be after birth date.");
+        author.setName(name);
+        author.setNormalizedName(normalized);
+        author.setBirthDate(input.birthDate());
+        author.setDeathDate(input.deathDate());
+        if (input.countryId() == null) author.setCountry(null);
+        else author.setCountry(countries.findById(input.countryId())
+            .orElseThrow(() -> ApiException.field("countryId", "Choose an existing country.")));
+        return dto(authors.save(author));
+    }
+    @Transactional
+    public void delete(Long id) {
+        Author author = require(id);
+        List<String> linked = books.findAllByAuthors_Id(id).stream().map(Book::getTitle).sorted().toList();
+        if (!linked.isEmpty()) {
+            throw new ApiException(org.springframework.http.HttpStatus.CONFLICT,
+                "This author is linked to one or more books and cannot be deleted.", java.util.Map.of(), linked);
+        }
+        authors.delete(author);
+    }
+    private Author require(Long id) { return authors.findById(id).orElseThrow(() -> ApiException.notFound("Author", id)); }
+    private AuthorDto dto(Author a) {
+        return new AuthorDto(a.getId(), a.getName(), a.getCountry() == null ? null : a.getCountry().getId(), a.getBirthDate(), a.getDeathDate());
+    }
+    static String normalize(String value) { return value.trim().toLowerCase(Locale.ROOT); }
+}
+'@
+
+Write-Utf8File 'src\main\java\com\readquest\services\BookService.java' @'
+package com.readquest.services;
+
+import com.readquest.dto.ApiDtos.BookDto;
+import com.readquest.dto.ApiDtos.BookInput;
+import com.readquest.entities.*;
+import com.readquest.repositories.*;
+import com.readquest.exceptions.ApiException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import java.time.Year;
+import java.util.*;
+
+@Service
+public class BookService {
+    private static final Set<String> FORMS = Set.of("Novel", "Novella", "Short Story", "Short Story Collection", "Play", "Essay", "Treatise", "Diary", "Graphic Novel");
+    private static final Set<String> MODES = Set.of("Prose", "Drama", "Poetry", "Sequential Art");
+    private static final Set<String> CONTENTS = Set.of("Fiction", "Non-fiction");
+    private final BookRepository books;
+    private final AuthorRepository authors;
+    private final ThemeRepository themes;
+    private final ReadingRepository readings;
+
+    public BookService(BookRepository books, AuthorRepository authors, ThemeRepository themes, ReadingRepository readings) {
+        this.books = books; this.authors = authors; this.themes = themes; this.readings = readings;
+    }
+    @Transactional(readOnly = true)
+    public List<BookDto> findAll() {
+        return books.findAll().stream().sorted(Comparator.comparing(Book::getTitle, String.CASE_INSENSITIVE_ORDER)).map(this::dto).toList();
+    }
+    @Transactional(readOnly = true)
+    public BookDto findById(Long id) { return dto(require(id)); }
+    @Transactional
+    public BookDto create(BookInput input) { return save(new Book(), input); }
+    @Transactional
+    public BookDto update(Long id, BookInput input) { return save(require(id), input); }
+    private BookDto save(Book book, BookInput input) {
+        String title = input.title() == null ? "" : input.title().trim();
+        if (title.isEmpty()) throw ApiException.field("title", "Book title is required.");
+        Integer year = input.publicationYear();
+        if (year != null && (year == 0 || year > Year.now().getValue()))
+            throw ApiException.field("publicationYear", "Publication year cannot be zero or in the future.");
+        checkOption("form", input.form(), FORMS);
+        checkOption("mode", input.mode(), MODES);
+        checkOption("content", input.content(), CONTENTS);
+
+        List<Long> authorIds = distinct(input.authorIds());
+        List<Author> authorList = authors.findAllById(authorIds);
+        if (authorList.size() != authorIds.size()) throw ApiException.field("authorIds", "All selected authors must exist.");
+        List<Long> themeIds = distinct(input.themeIds());
+        List<Theme> themeList = themes.findAllById(themeIds);
+        if (themeList.size() != themeIds.size()) throw ApiException.field("themeIds", "All selected themes must exist.");
+
+        book.setTitle(title);
+        book.setPublicationYear(year);
+        book.setForm(blankToNull(input.form()));
+        book.setMode(blankToNull(input.mode()));
+        book.setContent(blankToNull(input.content()));
+        book.setAuthors(new HashSet<>(authorList));
+        book.setThemes(new HashSet<>(themeList));
+        return dto(books.save(book));
+    }
+    @Transactional
+    public long delete(Long id) {
+        Book book = require(id);
+        long count = readings.countByBook_Id(id);
+        readings.deleteAllForBook(id);
+        books.delete(book);
+        return count;
+    }
+    private Book require(Long id) { return books.findById(id).orElseThrow(() -> ApiException.notFound("Book", id)); }
+    private BookDto dto(Book b) {
+        List<Long> authorIds = b.getAuthors().stream().map(Author::getId).sorted().toList();
+        List<Long> themeIds = b.getThemes().stream().map(Theme::getId).sorted().toList();
+        return new BookDto(b.getId(), b.getTitle(), authorIds, b.getPublicationYear(), b.getForm(), b.getMode(), b.getContent(), themeIds);
+    }
+    private static void checkOption(String field, String value, Set<String> allowed) {
+        if (value != null && !value.isBlank() && !allowed.contains(value))
+            throw ApiException.field(field, "Choose a valid " + field + ".");
+    }
+    private static String blankToNull(String value) { return value == null || value.isBlank() ? null : value; }
+    private static List<Long> distinct(List<Long> ids) { return ids == null ? List.of() : new ArrayList<>(new LinkedHashSet<>(ids)); }
+}
+'@
+
+Write-Utf8File 'src\main\java\com\readquest\services\ReadingService.java' @'
+package com.readquest.services;
+
+import com.readquest.dto.ApiDtos.ReadingDto;
+import com.readquest.dto.ApiDtos.ReadingInput;
+import com.readquest.entities.*;
+import com.readquest.repositories.*;
+import com.readquest.exceptions.ApiException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import java.math.BigDecimal;
+import java.time.Year;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Set;
+
+@Service
+public class ReadingService {
+    private static final Set<String> STATUSES = Set.of("Want to read", "Reading", "Paused", "Read", "Abandoned");
+    private static final Set<String> PRIORITIES = Set.of("Low", "Medium", "High");
+    private final ReadingRepository readings;
+    private final BookRepository books;
+    public ReadingService(ReadingRepository readings, BookRepository books) { this.readings = readings; this.books = books; }
+
+    @Transactional(readOnly = true)
+    public List<ReadingDto> findAll() {
+        return readings.findAll().stream()
+            .sorted(Comparator.<Reading, Integer>comparing(Reading::getYearRead, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(Reading::getId))
+            .map(this::dto).toList();
+    }
+    @Transactional(readOnly = true)
+    public List<ReadingDto> findForBook(Long bookId) {
+        if (!books.existsById(bookId)) throw ApiException.notFound("Book", bookId);
+        return readings.findAllByBook_IdOrderByIdAsc(bookId).stream().map(this::dto).toList();
+    }
+    @Transactional
+    public ReadingDto createForBook(Long bookId, ReadingInput input) {
+        Book book = books.findById(bookId).orElseThrow(() -> ApiException.notFound("Book", bookId));
+        validate(input, book);
+        Reading reading = new Reading();
+        apply(reading, book, input);
+        return dto(readings.save(reading));
+    }
+    @Transactional
+    public ReadingDto update(Long id, ReadingInput input) {
+        Reading reading = readings.findById(id).orElseThrow(() -> ApiException.notFound("Reading", id));
+        if (input.bookId() == null) throw ApiException.field("bookId", "Book is required.");
+        Book book = books.findById(input.bookId()).orElseThrow(() -> ApiException.field("bookId", "Choose an existing book."));
+        validate(input, book);
+        apply(reading, book, input);
+        return dto(readings.save(reading));
+    }
+    @Transactional
+    public void delete(Long id) {
+        Reading reading = readings.findById(id).orElseThrow(() -> ApiException.notFound("Reading", id));
+        readings.delete(reading);
+    }
+    private void validate(ReadingInput input, Book book) {
+        String status = input.status();
+        if (status == null || !STATUSES.contains(status)) throw ApiException.field("status", "Choose a valid reading status.");
+        Integer year = input.yearRead();
+        boolean yearAllowed = "Read".equals(status) || "Abandoned".equals(status);
+        if ("Read".equals(status) && year == null) throw ApiException.field("yearRead", "Year is required when status is Read.");
+        if (year != null && !yearAllowed) throw ApiException.field("yearRead", "Year is only allowed for Read or Abandoned.");
+        if (year != null && year > Year.now().getValue()) throw ApiException.field("yearRead", "Reading year cannot be in the future.");
+        if (year != null && book.getPublicationYear() != null && year < book.getPublicationYear())
+            throw ApiException.field("yearRead", "Reading year cannot be before publication year.");
+        BigDecimal grade = input.grade();
+        if (grade != null) {
+            if (!yearAllowed) throw ApiException.field("grade", "A grade is only allowed for Read or Abandoned.");
+            if (grade.compareTo(BigDecimal.ZERO) < 0 || grade.compareTo(BigDecimal.TEN) > 0 ||
+                grade.remainder(new BigDecimal("0.5")).compareTo(BigDecimal.ZERO) != 0)
+                throw ApiException.field("grade", "Grade must be from 0 to 10 in increments of 0.5.");
+        }
+        String priority = input.priority();
+        if (priority != null && !priority.isBlank()) {
+            if (!PRIORITIES.contains(priority)) throw ApiException.field("priority", "Choose Low, Medium or High.");
+            if (!"Want to read".equals(status)) throw ApiException.field("priority", "Priority is only allowed for Want to read.");
+        }
+    }
+    private void apply(Reading reading, Book book, ReadingInput input) {
+        reading.setBook(book);
+        reading.setStatus(input.status());
+        reading.setYearRead(input.yearRead());
+        reading.setGrade(input.grade());
+        reading.setRecommendedBy(blankToNull(input.recommendedBy()));
+        reading.setPriority("Want to read".equals(input.status()) ? blankToNull(input.priority()) : null);
+        reading.setNotes(blankToNull(input.notes()));
+    }
+    private ReadingDto dto(Reading r) {
