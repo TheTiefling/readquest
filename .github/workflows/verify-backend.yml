@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "instalar-backend.ps1"
+      - "tools/backend-installer/**"
       - "assets/**"
       - "data/seed.json"
       - "index.html"
